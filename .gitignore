@@ -1,0 +1,15 @@
+# Microdatos (no se suben: ver data/README.md)
+data/*.dta
+data/*.csv
+data/*.xlsx
+data/ejemplo/
+
+# Salidas generadas al correr el análisis
+output/
+analysis/*.html
+analysis/*_files/
+
+# R / RStudio
+.Rhistory
+.RData
+.Rproj.user/
