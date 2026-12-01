@@ -6,98 +6,121 @@
 ![Datos](https://img.shields.io/badge/datos-GEIH%202025--IV-0b5394)
 ![Licencia](https://img.shields.io/badge/licencia-MIT-green)
 
-> **English summary.** Mincer earnings equation for workers in Cauca, Colombia, using the
-> DANE household survey (GEIH, Q4-2025). The analysis estimates the gender pay gap, the
-> return to schooling by sex and education level, and income gaps across socioeconomic
-> strata and rural/urban areas. Weighted OLS with robust standard errors, FGLS correction for
-> heteroskedasticity, full residual diagnostics and seven robustness checks. Fully
-> reproducible in R; a synthetic dataset is included to run the pipeline without downloading
-> the survey.
+### 📊 [Ver el informe completo con todas las gráficas y tablas](https://joselcamacho.github.io/brecha-salarial-cauca/)
+
+> **English summary.** Mincer earnings equation for 2,654 workers in Cauca, Colombia (DANE
+> household survey, Q4-2025). Women earn 31% less than men with the same schooling, experience
+> and location, but the gap vanishes among university graduates. Schooling pays more for women
+> (8.6% per year vs. 5.6%), and a university degree more than doubles earnings. Weighted OLS with
+> robust errors, FGLS, full diagnostics and seven robustness checks; fully reproducible in R.
 
 ---
 
-## Pregunta
+## El contexto
 
-En el Cauca, 4 de cada 5 ocupados son informales y la mayoría gana menos de un salario
-mínimo. En ese contexto:
+En el Cauca, **4 de cada 5 ocupados no cotizan a pensión** y **7 de cada 10 ganan menos de un
+salario mínimo**. Casi 6 de cada 10 trabajan en la zona rural y el ingreso laboral mediano es de
+**$850.000 al mes**. En ese mercado laboral, ¿cuánto rinde estudiar y cuánto pesa ser mujer?
 
-1. ¿Cuánto menos ganan las mujeres que los hombres con igual educación y experiencia?
-2. ¿La educación rinde igual para hombres y mujeres, y para cada nivel educativo?
-3. ¿Persisten las diferencias de ingreso entre estratos y entre zona rural y urbana
-   cuando se compara a personas con el mismo capital humano?
+## Cinco hallazgos
 
-## Hallazgos principales
+### 1. La brecha de género desaparece con el título universitario
 
-- **La brecha por sexo no se explica por educación:** las mujeres ocupadas tienen más años
-  de estudio que los hombres y aun así ganan menos con igual capital humano.
-- **El ingreso salta con el título universitario** (efecto diploma): es relativamente plano
-  hasta el bachillerato.
-- **La brecha se concentra en los niveles educativos básicos y medios** y desaparece en la
-  educación superior.
-- **Las diferencias por estrato y zona persisten a igual capital humano**, lo que apunta a
-  brechas de oportunidad y no solo de productividad.
+Con igual experiencia, zona y estrato, las mujeres ganan entre **33 % y 46 % menos** que los
+hombres en todos los niveles educativos, desde primaria hasta técnica. Entre universitarios y
+posgraduados la diferencia cae a 3 % – 5 % y **deja de ser estadísticamente significativa**.
 
-## Datos
+![Brecha por nivel educativo](docs/img/brecha_por_nivel.png)
 
-- **Fuente:** Gran Encuesta Integrada de Hogares (GEIH), cuarto trimestre de 2025, DANE.
-  Ocupados del departamento del Cauca.
-- **Muestra:** ocupados de 15 a 65 años con ingreso laboral positivo y al menos 5 horas de
-  trabajo semanal. El flujo completo de depuración se reporta en el análisis.
-- Los microdatos no se incluyen en el repositorio. Ver [`data/README.md`](data/README.md)
-  para descargarlos y para la lista de variables.
+### 2. Las mujeres estudian más, pero ganan menos
+
+Las mujeres ocupadas tienen **1,7 años más de educación** que los hombres y aun así ganan 17 %
+menos al mes. Al comparar personas con la misma educación, experiencia y ubicación, la brecha
+sube a **31 %**.
+
+### 3. Buena parte de la brecha está en las horas, sobre todo en la informalidad
+
+Las mujeres trabajan 23 horas menos al mes y, por hora, ganan prácticamente lo mismo que los
+hombres. La diferencia se concentra en el empleo informal: una de cada cuatro mujeres que no
+cotiza a pensión trabaja menos de 86 horas al mes, y una de cada cinco quisiera trabajar más.
+
+![Horas trabajadas según cotización a pensión y sexo](docs/img/horas_cotizacion.png)
+
+### 4. La educación rinde más para ellas, y el diploma universitario pesa
+
+Cada año adicional de educación aumenta el ingreso **8,6 % para las mujeres y 5,6 % para los
+hombres** (diferencia significativa, p = 0,03). Pero el ingreso no crece de forma pareja: terminar
+la media no paga más que la secundaria, mientras que el **título universitario duplica el ingreso**
+(+113 % frente a primaria) y el posgrado lo multiplica casi por cuatro.
+
+![Educación e ingreso por sexo](docs/img/educ_ingreso.png)
+
+### 5. El estrato y la zona pesan tanto como la educación
+
+Con el mismo capital humano, un trabajador de estratos 4 a 6 gana **147 % más** que uno de
+estrato 1, y un trabajador rural gana **24 % menos**. Las mujeres rurales son las más
+afectadas: su ingreso medio es de $490.000 y el 87 % gana menos del mínimo.
+
+![Ingreso por zona y sexo](docs/img/ingreso_zona.png)
+
+## Resultados principales
+
+| Indicador | Resultado |
+|---|---:|
+| Ocupados en la muestra | 2.654 |
+| Brecha bruta mujeres vs. hombres | −17,3 % |
+| Brecha con igual educación, experiencia, zona y estrato | **−31,0 %** |
+| Retorno a un año de educación (promedio) | 6,8 % |
+| Retorno a la educación: hombres / mujeres | 5,6 % / **8,6 %** |
+| Prima del título universitario vs. primaria o menos | **+113 %** |
+| Zona rural vs. urbano estrato 1 | −23,7 % |
+| Urbano estratos 4-6 vs. estrato 1 | +147,5 % |
+
+Todas las cifras de la tabla son significativas al 1 %, con errores robustos. Los resultados
+mantienen su signo y su significancia en siete especificaciones alternativas: controlando por
+horas, con ingreso por hora, MCGF, sin ponderar, winsorizando, sin observaciones influyentes y con
+errores agrupados por vivienda.
 
 ## Método
 
 | Componente | Detalle |
 |---|---|
+| Datos | GEIH 2025-IV (DANE). Ocupados del Cauca de 15 a 65 años con ingreso laboral positivo |
 | Modelo | $\ln y_i = \beta_0 + \beta_1 educ_i + \beta_2 exp_i + \beta_3 exp_i^2 + \gamma\, mujer_i + \theta\,(educ_i \times mujer_i) + z_i'\phi + u_i$ |
 | Especificaciones | (1) años de educación, (2) años × sexo, (3) niveles educativos × sexo |
 | Controles | Zona y estrato combinados: urbano estratos 1, 2, 3 y 4-6, y rural |
 | Estimación | MCO ponderado con factor de expansión, errores robustos HC1 |
 | Heterocedasticidad | Breusch-Pagan y White; corrección por MCGF |
 | Validación | Jarque-Bera, RESET, distancia de Cook, GVIF, prueba de Chow |
-| Robustez | Horas trabajadas, ingreso por hora, MCGF, sin ponderar, winsorizado, sin influyentes, errores agrupados por vivienda |
 
-Las decisiones metodológicas (y por qué la informalidad no entra al modelo) están documentadas
-al inicio de [`analysis/mincer_cauca.Rmd`](analysis/mincer_cauca.Rmd).
-
-## Estructura
-
-```
-brecha-salarial-cauca/
-├── analysis/
-│   └── mincer_cauca.Rmd           # análisis completo: depuración, descriptivos, modelos, diagnóstico
-├── R/
-│   └── funciones.R                # funciones auxiliares (cuantiles ponderados, combinaciones lineales, gráficos)
-├── scripts/
-│   ├── instalar_paquetes.R        # instala las dependencias
-│   └── generar_datos_sinteticos.R # crea una base de prueba con la misma estructura de la GEIH
-├── data/
-│   └── README.md                  # cómo obtener los microdatos
-├── docs/                          # informe final y figuras del README
-└── output/                        # se genera al correr el análisis (figuras, tablas LaTeX, resumen)
-```
+Las decisiones metodológicas están documentadas al inicio de
+[`analysis/mincer_cauca.Rmd`](analysis/mincer_cauca.Rmd). Por ejemplo, la informalidad no entra
+como control porque es un canal del efecto de la educación.
 
 ## Cómo replicarlo
 
 ```r
-# 1. Instalar dependencias
 source("scripts/instalar_paquetes.R")
-
-# 2a. Con la base real (ver data/README.md)
-rmarkdown::render("analysis/mincer_cauca.Rmd")
-
-# 2b. Sin descargar la GEIH: base sintética de prueba
-source("scripts/generar_datos_sinteticos.R")
-rmarkdown::render("analysis/mincer_cauca.Rmd",
-                  params = list(datos = "data/ejemplo/geih_sintetica.dta"))
+rmarkdown::render("analysis/mincer_cauca.Rmd")    # requiere data/GEIH_2025_T4_Cauca.dta
 ```
 
-Abre el proyecto con `brecha-salarial-cauca.Rproj` para que las rutas funcionen. El análisis
-genera en `output/` las figuras, ocho tablas en LaTeX y `resumen_resultados.csv`.
+Los microdatos no se incluyen en el repositorio: [`data/README.md`](data/README.md) explica
+cómo descargarlos del DANE. Para probar el código sin descargarlos hay una base sintética:
 
-> La base sintética solo sirve para comprobar que el código corre: sus resultados **no**
-> describen al Cauca.
+```r
+source("scripts/generar_datos_sinteticos.R")
+rmarkdown::render("analysis/mincer_cauca.Rmd", params = list(datos = "data/ejemplo/geih_sintetica.dta"))
+```
+
+## Estructura
+
+```
+├── analysis/mincer_cauca.Rmd       # análisis completo
+├── R/funciones.R                   # funciones auxiliares
+├── scripts/                        # instalación y base sintética de prueba
+├── data/README.md                  # cómo obtener los microdatos
+└── docs/                           # informe publicado (index.html) y figuras
+```
 
 ## Limitaciones
 
