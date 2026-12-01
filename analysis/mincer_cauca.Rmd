@@ -1,0 +1,935 @@
+---
+title: "Determinantes del ingreso laboral en el Cauca. Ecuación de Mincer, GEIH 2025-IV"
+author: "José Luis Camacho Mazabuel"
+date: "2026-11-02"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+params:
+  datos: "data/GEIH_2025_T4_Cauca.dta"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.width = 10, fig.height = 6.5)
+```
+
+<!--
+DECISIONES METODOLÓGICAS
+1. Variable dependiente principal: log del ingreso laboral MENSUAL (especificación de Mincer
+   que pide el taller). Robustez: (a) agregar el log de las horas mensuales y (b) usar el log
+   del ingreso por hora.
+2. Muestra: ocupados con ingreso positivo, de 15 a 65 años, con experiencia no negativa, al
+   menos 5 horas semanales y dato de estrato si son urbanos (se excluyen 14 urbanos sin estrato).
+3. Estimación: MCO ponderado con el factor de expansión trimestral (FEX_C18 / 3), con errores
+   robustos HC1. MCGF y errores agrupados por vivienda como robustez.
+4. Zona y estrato se combinan: estratos urbanos 1, 2, 3 y 4-6, y la zona rural como categoría
+   propia (en el campo el estrato es poco informativo).
+5. Modelos de la tabla principal: (1) años de educación, (2) años x sexo, (3) niveles x sexo.
+6. Informalidad: aproximada con la NO cotización a pensión (P6920 = 2); solo en descriptivos.
+   No entra al modelo porque es un canal del efecto de la educación (mal control).
+7. Experiencia al cuadrado dividida entre 100 para que su coeficiente sea legible.
+-->
+
+# Parte I. Preparación
+
+## 1. Paquetes
+
+```{r paquetes}
+library(haven)      # lectura de archivos .dta
+library(dplyr)      # manejo de datos
+library(ggplot2)    # gráficos
+library(scales)     # formato de ejes
+library(sandwich)   # errores estándar robustos
+library(lmtest)     # coeftest, waldtest, pruebas de diagnóstico
+library(here)       # rutas relativas a la raíz del proyecto
+# El paquete 'survey' es opcional: se usa en la sección 21 si está instalado.
+```
+
+## 2. Lectura de la base
+
+```{r lectura}
+# Por defecto lee la base real (ver data/README.md). Para probar el código sin descargar
+# la GEIH: rmarkdown::render("analysis/mincer_cauca.Rmd",
+#                            params = list(datos = "data/ejemplo/geih_sintetica.dta"))
+archivo_datos <- here(params$datos)
+if (!file.exists(archivo_datos))
+  stop("No se encontró ", archivo_datos, ". Ver data/README.md para descargar la GEIH ",
+       "o usar la base sintética de data/ejemplo/.")
+cauca <- read_dta(archivo_datos)
+dim(cauca)
+```
+
+## 3. Funciones auxiliares
+
+```{r funciones}
+source(here("R", "funciones.R"))   # formato, cuantiles ponderados, combinaciones lineales y gráficos
+```
+
+## 4. Parámetros
+
+```{r parametros}
+smmlv        <- 1423500        # salario mínimo mensual 2025
+sem_mes      <- 4.285          # semanas por mes (el mismo factor de la variable horatmes del DANE)
+jornada_sem  <- 44             # jornada legal semanal desde julio de 2025 (Ley 2101 de 2021)
+jornada_mes  <- jornada_sem * sem_mes          # 188,5 horas al mes
+smmlv_hora   <- smmlv / jornada_mes            # salario mínimo por hora
+
+colores_sexo <- c(Hombres = "steelblue", Mujeres = "firebrick")
+colores_zona <- c(Urbano = "#7570b3", Rural = "#1b9e77")
+colores_emp  <- c("Cotiza a pensión" = "#2c7fb8", "No cotiza a pensión" = "#d95f0e")
+fuente       <- "Fuente: GEIH 2025-IV, DANE."
+nota_violin  <- "Violín: densidad ponderada. Caja: cuartiles ponderados. Rombo: media ponderada."
+
+tema <- theme_minimal(base_size = 11) +
+  theme(plot.title = element_text(face = "bold", size = 12),
+        plot.caption = element_text(size = 9, color = "grey40", hjust = 0),
+        strip.text = element_text(face = "bold", size = 11),
+        panel.grid.minor = element_blank(), legend.position = "none")
+
+carpeta_fig <- here("output", "figuras")   # figuras de salida
+carpeta_tab <- here("output", "tablas")    # tablas en LaTeX
+for (k in c(carpeta_fig, carpeta_tab)) dir.create(k, showWarnings = FALSE, recursive = TRUE)
+```
+
+## 5. Verificación de códigos
+
+```{r verificacion_codigos}
+table(cauca$MES)                                         # tres meses del trimestre
+table(sexo = cauca$bsex)                                 # 1 = hombre, 0 = mujer
+table(zona = cauca$area)                                 # 1 = urbano, 0 = rural
+table(pension = cauca$P6920, useNA = "ifany")            # 1 = cotiza, 2 = no cotiza, 3 = pensionado
+table(posicion = cauca$P6430, useNA = "ifany")           # posición ocupacional
+c(edad_P6040 = "P6040" %in% names(cauca), vivienda = "DIRECTORIO" %in% names(cauca))
+```
+
+# Parte II. Muestra y análisis descriptivo
+
+## 6. Base de trabajo y flujo de depuración
+
+```{r base}
+base0 <- cauca %>%
+  transmute(Inglab     = as.numeric(Inglab),
+            Horatsem   = as.numeric(Horatsem),
+            educ       = as.numeric(anoeduca),
+            exper      = as.numeric(exper),
+            edad       = as.numeric(P6040),
+            estrato    = as.numeric(estrato),
+            niv        = as.numeric(NivEduc),
+            w          = as.numeric(FEX_C18) / 3,     # factor mensual llevado al trimestre
+            P6920      = as.numeric(P6920),
+            P6430      = as.numeric(P6430),
+            quiere_mas = as.numeric(P7090),
+            etnia      = as.numeric(etnia),
+            bsex       = as.numeric(bsex),
+            area       = as.numeric(area),
+            vivienda   = as.numeric(DIRECTORIO)) %>%
+  mutate(sexo  = factor(bsex, levels = c(1, 0), labels = c("Hombres", "Mujeres")),
+         zona  = factor(area, levels = c(1, 0), labels = c("Urbano", "Rural")),
+         mujer = as.integer(bsex == 0),
+         rural = as.integer(area == 0),
+         no_cotiza = case_when(P6920 == 2 ~ 1, P6920 == 1 ~ 0, TRUE ~ NA_real_),
+         nivel = factor(case_when(niv <= 2 ~ "Primaria o menos", niv == 3 ~ "Secundaria",
+                                  niv == 4 ~ "Media", niv == 5 ~ "Técnica o tecnológica",
+                                  niv == 6 ~ "Universitaria", niv == 7 ~ "Posgrado"),
+                        levels = c("Primaria o menos", "Secundaria", "Media",
+                                   "Técnica o tecnológica", "Universitaria", "Posgrado")),
+         zona_estrato = case_when(rural == 1 ~ "Rural",
+                                  estrato == 1 ~ "Urbano E1", estrato == 2 ~ "Urbano E2",
+                                  estrato == 3 ~ "Urbano E3", estrato %in% 4:6 ~ "Urbano E4-6",
+                                  TRUE ~ NA_character_))      # urbanos sin estrato
+
+# ---- Depuración paso a paso ----
+f1 <- base0 %>% filter(Inglab > 0)
+f2 <- f1 %>% filter(!is.na(educ), !is.na(exper), !is.na(nivel))
+f3 <- f2 %>% filter(edad >= 15, edad <= 65, exper >= 0)
+f4 <- f3 %>% filter(Horatsem >= 5)
+f5 <- f4 %>% filter(!is.na(zona_estrato))
+
+df <- f5 %>%
+  mutate(horas_mes = Horatsem * sem_mes,
+         lingreso  = log(Inglab),                  # variable dependiente principal
+         lhoras    = log(horas_mes),               # robustez: control por horas mensuales
+         lw        = log(Inglab / horas_mes),      # robustez: ingreso por hora
+         exper2    = exper^2 / 100,
+         empleo    = factor(no_cotiza, levels = c(0, 1),
+                            labels = c("Cotiza a pensión", "No cotiza a pensión")),
+         zona_estrato = factor(zona_estrato, levels = c("Urbano E1", "Urbano E2", "Urbano E3",
+                                                        "Urbano E4-6", "Rural")),
+         w_norm    = w / mean(w))                  # pesos de media 1 para las pruebas
+
+dm <- df   # una sola base para descriptivos y modelos
+
+flujo <- c("Registros del trimestre"                         = nrow(base0),
+           "Ocupados con ingreso laboral positivo"           = nrow(f1),
+           "Con educación, experiencia y nivel educativo"    = nrow(f2),
+           "Edad de 15 a 65 años y experiencia no negativa"  = nrow(f3),
+           "Al menos 5 horas de trabajo semanal"             = nrow(f4),
+           "Con dato de estrato (urbanos)"                   = nrow(f5))
+tabla_flujo <- data.frame(paso = names(flujo), observaciones = flujo,
+                          excluidas = c(NA, NA, -diff(flujo)[-1]), row.names = NULL)
+tabla_flujo
+
+# Detalle de exclusiones del paso 4
+c(mayores_65 = sum(f2$edad > 65), menores_15 = sum(f2$edad < 15),
+  exper_negativa = sum(f2$exper < 0 & f2$edad <= 65 & f2$edad >= 15))
+
+stopifnot(all(is.finite(df$w)), all(df$w > 0), all(is.finite(df$lingreso)))
+cat("Total ponderado:", fi(round(sum(df$w))), "ocupados\n")
+table(df$zona_estrato)
+```
+
+## 7. Cifras de contexto
+
+```{r cifras_contexto}
+indicadores <- function(d) c(
+  "Ocupados (n)"            = nrow(d),
+  "Total ponderado"         = sum(d$w),
+  "% no cotiza a pensión"   = 100 * weighted.mean(d$no_cotiza, d$w, na.rm = TRUE),
+  "% rural"                 = 100 * weighted.mean(d$rural, d$w),
+  "% mujeres"               = 100 * weighted.mean(d$mujer, d$w),
+  "% grupo étnico"          = 100 * weighted.mean(d$etnia == 1, d$w, na.rm = TRUE),
+  "% bajo el mínimo"        = 100 * weighted.mean(d$Inglab < smmlv, d$w),
+  "% bajo el mínimo por hora" = 100 * weighted.mean(d$Inglab / (d$Horatsem * sem_mes) < smmlv_hora, d$w),
+  "Ingreso mediano"         = wq(d$Inglab, d$w, 0.5),
+  "Años de educación"       = weighted.mean(d$educ, d$w))
+
+round(data.frame(todos_ocupados = indicadores(f1), muestra_analisis = indicadores(df)), 1)
+
+# Proporción rural en la muestra y en la población
+c(pct_muestra = 100 * mean(df$rural), pct_poblacion = 100 * weighted.mean(df$rural, df$w))
+
+# Bajo el mínimo por zona
+df %>% group_by(zona) %>% summarise(bajo_min = 100 * weighted.mean(Inglab < smmlv, w))
+
+# Estrato en la zona rural (justifica la variable zona-estrato)
+f4 %>% filter(rural == 1) %>%
+  summarise(estrato1 = 100 * weighted.mean(estrato == 1, w, na.rm = TRUE),
+            sin_estrato = 100 * weighted.mean(is.na(estrato), w))
+```
+
+## 8. Comparación por sexo (Anexo)
+
+Medias ponderadas y diferencia mujeres - hombres con errores robustos (HC1).
+
+```{r tabla_sexo}
+vars_sexo <- c(lingreso = "Log del ingreso mensual", lw = "Log del ingreso por hora",
+               horas_mes = "Horas mensuales", educ = "Años de educación",
+               exper = "Experiencia potencial", rural = "Zona rural (proporción)",
+               no_cotiza = "No cotiza a pensión (proporción)")
+
+prueba_sexo <- function(v) {
+  d <- df %>% filter(!is.na(.data[[v]]))
+  m <- lm(d[[v]] ~ d$mujer, weights = d$w)
+  b <- coef(m); V <- vcovHC(m, type = "HC1")
+  c(hombres = unname(b[1]), mujeres = unname(b[1] + b[2]), diferencia = unname(b[2]),
+    p_valor = unname(2 * pnorm(-abs(b[2] / sqrt(V[2, 2])))))
+}
+tabla_sexo <- t(sapply(names(vars_sexo), prueba_sexo))
+rownames(tabla_sexo) <- vars_sexo
+round(tabla_sexo, 3)
+
+# Brecha bruta en % (mensual y por hora)
+c(mensual = pct(tabla_sexo[1, "diferencia"]), por_hora = pct(tabla_sexo[2, "diferencia"]))
+table(df$sexo)
+```
+
+## 9. Ocupados según posición ocupacional
+
+Justifica hablar de ingreso laboral y no de salario.
+
+```{r tabla_posicion}
+tab_pos <- df %>%
+  mutate(grupo = case_when(P6430 %in% c(1, 2, 3, 8) ~ "Asalariados",
+                           P6430 == 4 ~ "Cuenta propia", P6430 == 5 ~ "Patrones", TRUE ~ "Otro")) %>%
+  group_by(grupo) %>%
+  summarise(n = n(), pct_ocup = 100 * sum(w) / sum(df$w),
+            no_cotiza = 100 * weighted.mean(no_cotiza, w, na.rm = TRUE),
+            mediana = wq(Inglab, w, 0.5),
+            bajo_min = 100 * weighted.mean(Inglab < smmlv, w),
+            horas_mes = weighted.mean(horas_mes, w),
+            educ = weighted.mean(educ, w), mujeres = 100 * weighted.mean(mujer, w))
+tab_pos
+```
+
+## 10. Gráficas descriptivas
+
+### 10.1 Ingreso mensual por sexo: niveles frente a logaritmo
+
+```{r g_ingreso_sexo}
+lab_niv <- "Ingreso mensual (pesos)"; lab_log <- "Log del ingreso mensual"
+largo <- bind_rows(df %>% transmute(sexo, w, escala = lab_niv, valor = Inglab),
+                   df %>% transmute(sexo, w, escala = lab_log, valor = lingreso)) %>%
+  mutate(escala = factor(escala, levels = c(lab_niv, lab_log)))
+cajas_s <- cajas_pond(largo, valor, escala, sexo) %>%
+  mutate(etq_media = ifelse(escala == lab_niv, paste0("$", num(media / 1000, 0), " mil"), num(media, 2)))
+largo_vis <- largo %>% group_by(escala) %>%
+  filter(valor >= wq(valor, w, 0.01), valor <= wq(valor, w, 0.99)) %>% ungroup()
+ref_min <- data.frame(escala = factor(c(lab_niv, lab_log), levels = c(lab_niv, lab_log)),
+                      valor = c(smmlv, log(smmlv)))
+
+g_ingreso_sexo <- ggplot() +
+  geom_hline(data = ref_min, aes(yintercept = valor), linetype = "dashed", color = "gray40") +
+  violin_caja(largo_vis, cajas_s, sexo, valor, colores_sexo) +
+  facet_wrap(~ escala, scales = "free_y") +
+  scale_y_continuous(labels = label_number(big.mark = ".", decimal.mark = ",")) +
+  labs(title = "El logaritmo reduce la asimetría del ingreso", x = NULL, y = NULL,
+       caption = paste("Violín entre los percentiles 1 y 99. Caja: cuartiles ponderados. Rombo: media ponderada.",
+                       "\nLínea punteada: salario mínimo 2025.", fuente)) +
+  tema
+g_ingreso_sexo
+```
+
+### 10.2 Horas mensuales según cotización a pensión y sexo
+
+```{r g_horas}
+df_cot <- df %>% filter(!is.na(empleo))
+cajas_h <- cajas_pond(df_cot, horas_mes, sexo, empleo) %>%
+  left_join(df_cot %>% group_by(sexo, empleo) %>%
+              summarise(corta = weighted.mean(Horatsem < 20, w),           # < 85,7 h al mes
+                        quiere = weighted.mean(quiere_mas == 1, w, na.rm = TRUE), .groups = "drop"),
+            by = c("sexo", "empleo")) %>%
+  mutate(etq_media = paste0(num(media), " h"),
+         etiqueta = paste0("< 86 h/mes: ", num(100 * corta, 0), "%",
+                           "\nQuiere más h: ", num(100 * quiere, 0), "%"))
+cajas_h %>% select(sexo, empleo, mediana, media, corta, quiere)
+
+g_horas <- ggplot() +
+  geom_hline(yintercept = jornada_mes, linetype = "dashed", color = "gray40") +
+  violin_caja(df_cot, cajas_h, empleo, horas_mes, colores_emp) +
+  geom_text(data = cajas_h, aes(x = empleo, y = 400, label = etiqueta), size = 2.7, lineheight = 0.9) +
+  facet_wrap(~ sexo) +
+  coord_cartesian(ylim = c(0, 412)) +
+  labs(title = "Horas trabajadas al mes según cotización a pensión y sexo", x = NULL, y = "Horas al mes",
+       caption = paste(nota_violin, "Línea punteada: jornada legal (44 h semanales = 188,5 h al mes).", fuente)) +
+  tema
+g_horas
+```
+
+### 10.3 Perfil del ingreso por tramos de experiencia
+
+Promedios sin controles; las etiquetas muestran la educación media de cada tramo (efecto cohorte).
+
+```{r g_exp_perfil}
+perfil <- df %>%
+  mutate(tramo = cut(exper, c(-1, 10, 20, 30, 40, 50, 60),
+                     labels = c("0-10", "11-20", "21-30", "31-40", "41-50", "51-60"))) %>%
+  group_by(sexo, tramo) %>%
+  summarise(l = weighted.mean(lingreso, w), educ_m = weighted.mean(educ, w), n = n(), .groups = "drop")
+perfil
+
+g_exp_perfil <- ggplot(perfil, aes(tramo, l, color = sexo, group = sexo)) +
+  geom_line(linewidth = 1.2) + geom_point(size = 3) +
+  geom_text(aes(label = paste0(num(educ_m, 1), " a"), vjust = ifelse(sexo == "Hombres", -1.2, 2)),
+            size = 3, show.legend = FALSE) +
+  scale_color_manual(values = colores_sexo) +
+  labs(title = "Perfil del ingreso mensual por tramos de experiencia",
+       x = "Años de experiencia potencial", y = "Log del ingreso mensual", color = NULL,
+       caption = paste("Promedios ponderados sin controles. Etiquetas: años promedio de educación.", fuente)) +
+  tema + theme(legend.position = "top")
+g_exp_perfil
+```
+
+### 10.4 Educación e ingreso
+
+```{r g_educ_ingreso}
+medias_edu <- df %>% group_by(sexo, educ) %>%
+  summarise(n = n(), l = weighted.mean(lingreso, w), .groups = "drop") %>% filter(n >= 10)
+
+g_educ_ingreso <- ggplot(df, aes(educ, lingreso, color = sexo)) +
+  geom_smooth(aes(weight = w), method = "lm", formula = y ~ x, se = FALSE, linetype = "dashed") +
+  geom_line(data = medias_edu, aes(y = l), linewidth = 1.1) +
+  geom_point(data = medias_edu, aes(y = l, size = n), shape = 21, fill = "white", stroke = 1.2) +
+  scale_size_area(max_size = 5, guide = "none") +
+  scale_color_manual(values = colores_sexo) +
+  scale_x_continuous(breaks = c(0, 5, 9, 11, 16, 21)) +
+  coord_cartesian(ylim = range(medias_edu$l) + c(-0.3, 0.3)) +
+  labs(title = "El ingreso crece con la educación, sobre todo con el título universitario",
+       x = "Años de educación", y = "Log del ingreso mensual", color = NULL,
+       caption = paste("Línea continua: media ponderada por año (grupos con al menos 10 personas).",
+                       "Línea punteada: ajuste lineal ponderado.", fuente)) +
+  tema + theme(legend.position = "top")
+g_educ_ingreso
+```
+
+### 10.5 Ingreso por zona y sexo
+
+```{r g_ingreso_zona}
+cajas_z <- cajas_pond(df, Inglab, sexo, zona, log = TRUE) %>%
+  left_join(df %>% group_by(sexo, zona) %>%
+              summarise(bajo_min = weighted.mean(Inglab < smmlv, w),
+                        nc = weighted.mean(no_cotiza, w, na.rm = TRUE), .groups = "drop"),
+            by = c("sexo", "zona")) %>%
+  mutate(etq_media = paste0("$", num(media / 1000, 0), " mil"),
+         etiqueta = paste0("Bajo el mínimo: ", num(100 * bajo_min, 0), "%\nNo cotiza: ", num(100 * nc, 0), "%"))
+cajas_z %>% select(sexo, zona, mediana, media, bajo_min, nc)
+
+g_ingreso_zona <- ggplot() +
+  geom_hline(yintercept = smmlv, linetype = "dashed", color = "gray40") +
+  violin_caja(df, cajas_z, zona, Inglab, colores_zona) +
+  geom_text(data = cajas_z, aes(x = zona, y = 4e7, label = etiqueta), size = 3, lineheight = 0.9) +
+  facet_wrap(~ sexo) +
+  scale_y_log10(breaks = c(1e5, 2.5e5, 5e5, 1e6, 2.5e6, 5e6, 1e7), labels = pesos) +
+  coord_cartesian(ylim = c(3e4, 6e7)) +
+  labs(title = "Ingreso laboral mensual por zona y sexo (escala logarítmica)", x = NULL,
+       y = "Ingreso laboral mensual",
+       caption = paste("Rombo: media geométrica. Línea punteada: salario mínimo 2025.", fuente)) +
+  tema
+g_ingreso_zona
+```
+
+### 10.6 Ingreso por zona y estrato, centrado en la media, por sexo
+
+Responde la pregunta 3d: diferencias por estrato frente a la media total, para hombres y mujeres.
+
+```{r g_estrato}
+l_total <- weighted.mean(df$lingreso, df$w)
+centrado <- bind_rows(
+  df %>% group_by(zona_estrato) %>% summarise(n = n(), l = weighted.mean(lingreso, w), .groups = "drop") %>%
+    mutate(grupo = "Total"),
+  df %>% group_by(zona_estrato, grupo = as.character(sexo)) %>%
+    summarise(n = n(), l = weighted.mean(lingreso, w), .groups = "drop")) %>%
+  mutate(grupo = factor(grupo, levels = c("Total", "Hombres", "Mujeres")), dif_pct = pct(l - l_total))
+centrado
+
+g_estrato <- ggplot(centrado, aes(zona_estrato, dif_pct, fill = grupo)) +
+  geom_hline(yintercept = 0, color = "gray30") +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  geom_text(aes(label = paste0(ifelse(dif_pct > 0, "+", ""), num(dif_pct, 0), "%"),
+                vjust = ifelse(dif_pct > 0, -0.4, 1.3)),
+            position = position_dodge(width = 0.8), size = 3) +
+  scale_fill_manual(values = c(Total = "gray55", colores_sexo)) +
+  scale_y_continuous(labels = function(x) paste0(x, "%"), expand = expansion(mult = 0.12)) +
+  labs(title = "El ingreso crece con el estrato urbano y es menor en la zona rural",
+       subtitle = paste0("Diferencia frente a la media geométrica total (", pesos(round(exp(l_total), -3)), " al mes)"),
+       x = NULL, y = "Diferencia respecto a la media", fill = NULL,
+       caption = paste("Medias geométricas ponderadas del ingreso mensual.", fuente)) +
+  tema + theme(legend.position = "top")
+g_estrato
+```
+
+### 10.7 Exportar figuras
+
+```{r exportar}
+figuras <- list(ingreso_sexo = g_ingreso_sexo, horas_cotizacion = g_horas,
+                exp_perfil = g_exp_perfil, educ_ingreso = g_educ_ingreso,
+                ingreso_zona = g_ingreso_zona, estrato_centrado = g_estrato)
+# Para exportar se quita el título y se parte el pie de figura en líneas que quepan en 6,5 pulgadas
+ajustar_pie <- function(g) {
+  g$labels$caption <- paste(strwrap(gsub("\n", " ", g$labels$caption), width = 95), collapse = "\n")
+  g + labs(title = NULL, subtitle = NULL)
+}
+for (nombre in names(figuras))
+  ggsave(file.path(carpeta_fig, paste0(nombre, ".png")),
+         ajustar_pie(figuras[[nombre]]),
+         width = 6.5, height = 4.2, units = "in", dpi = 300, bg = "white")
+list.files(carpeta_fig)
+```
+
+# Parte III. Estimación
+
+## 11. Modelos principales
+
+Variable dependiente: log del ingreso laboral mensual. MCO ponderado con el factor de expansión.
+
+- **(1) Años**: retorno promedio a la educación y brecha por sexo (preguntas 3a y 3c).
+- **(2) Años x sexo**: retorno a la educación por sexo (pregunta 3b).
+- **(3) Niveles x sexo**: primas por nivel y brecha por sexo en cada nivel (pregunta 3c).
+
+```{r modelos}
+m1 <- lm(lingreso ~ educ + exper + exper2 + mujer + zona_estrato, data = dm, weights = w)
+m2 <- lm(lingreso ~ educ * mujer + exper + exper2 + zona_estrato, data = dm, weights = w)
+m3 <- lm(lingreso ~ nivel * mujer + exper + exper2 + zona_estrato, data = dm, weights = w)
+m_niv <- lm(lingreso ~ nivel + mujer + exper + exper2 + zona_estrato, data = dm, weights = w)  # auxiliar
+
+modelos <- list("(1) Años" = m1, "(2) Años x sexo" = m2, "(3) Niveles x sexo" = m3)
+stopifnot(length(unique(sapply(modelos, nobs))) == 1)   # misma muestra en los tres
+
+for (k in names(modelos)) { cat("\n=====", k, "(errores convencionales) =====\n"); print(coeftest(modelos[[k]])) }
+```
+
+# Parte IV. Heterocedasticidad: diagnóstico, fuente y corrección
+
+## 12. Diagnóstico
+
+Las pruebas se calculan con pesos normalizados (media 1): con el factor de expansión sin
+normalizar, el estadístico de Breusch-Pagan depende de la escala de los pesos. Con pesos,
+ambas pruebas son aproximaciones.
+
+```{r diagnostico_hetero}
+modelos_wn <- lapply(modelos, function(m) update(m, weights = w_norm))
+stopifnot(isTRUE(all.equal(coef(modelos[[3]]), coef(modelos_wn[[3]]))))   # mismos coeficientes
+
+pruebas_het <- t(sapply(modelos_wn, function(m) {
+  bp <- bptest(m)                                   # Breusch-Pagan (Koenker)
+  wh <- bptest(m, ~ fitted(m) + I(fitted(m)^2))     # White (forma especial)
+  c(BP = unname(bp$statistic), BP_gl = unname(bp$parameter), BP_p = unname(bp$p.value),
+    White = unname(wh$statistic), White_p = unname(wh$p.value))
+}))
+round(pruebas_het, 3)
+```
+
+## 13. Fuente: ¿qué regresores generan la heterocedasticidad?
+
+```{r fuente_hetero}
+e2  <- weighted.residuals(modelos_wn[[2]])^2
+aux <- lm(e2 ~ model.matrix(m2)[, -1])
+coeftest(aux, vcov. = vcovHC(aux, type = "HC1"))
+# Coeficiente positivo: la varianza del error aumenta con esa variable.
+```
+
+## 14. Corrección 1: errores robustos (inferencia)
+
+```{r robustos}
+vcovs <- lapply(modelos, vcovHC, type = "HC1")
+cbind(coef = coef(m2), ee_clasico = sqrt(diag(vcov(m2))), ee_robusto = sqrt(diag(vcovs[[2]])),
+      razon = sqrt(diag(vcovs[[2]])) / sqrt(diag(vcov(m2))))
+```
+
+## 15. Corrección 2: MCGF (eficiencia)
+
+Función de varianza exponencial en los regresores (Wooldridge, cap. 8). El peso final es el
+factor de expansión dividido por la varianza estimada del error.
+
+```{r mcgf}
+mcgf <- function(m) {
+  d   <- model.frame(m)
+  X   <- model.matrix(m)
+  aux <- lm(log(pmax(residuals(m)^2, 1e-12)) ~ X - 1)
+  d$peso_final <- d$`(weights)` / exp(fitted(aux))
+  lm(formula(m), data = d, weights = peso_final)
+}
+gls <- lapply(modelos, mcgf)
+vcovs_g <- lapply(gls, vcovHC, type = "HC1")
+
+# ¿Queda heterocedasticidad en el modelo transformado?
+bp_transformado <- function(m, g) {
+  e_s <- residuals(g) * sqrt(weights(g) / mean(weights(g)))
+  X   <- model.matrix(m)[, -1]
+  BP  <- length(e_s) * summary(lm(e_s^2 ~ X))$r.squared
+  c(BP = BP, p_valor = pchisq(BP, df = ncol(X), lower.tail = FALSE))
+}
+bp_mcgf <- t(mapply(bp_transformado, modelos, gls))
+round(bp_mcgf, 4)
+
+# Comparación de coeficientes y precisión en el modelo (2)
+round(data.frame(MCO = coef(m2), ee_MCO = sqrt(diag(vcovs[[2]])),
+                 MCGF = coef(gls[[2]]), ee_MCGF = sqrt(diag(vcovs_g[[2]])),
+                 razon_ee = sqrt(diag(vcovs_g[[2]])) / sqrt(diag(vcovs[[2]]))), 4)
+```
+
+# Parte V. Resultados
+
+## 16. Cantidades de interés
+
+```{r cantidades}
+V1 <- vcovs[[1]]; V2 <- vcovs[[2]]; V3 <- vcovs[[3]]
+
+# Pregunta 3a. Brecha por sexo y su descomposición (brecha bruta y con controles parciales)
+brecha <- c(bruta        = coef(lm(lingreso ~ mujer, data = dm, weights = w))[["mujer"]],
+            con_horas    = coef(lm(lingreso ~ mujer + lhoras, data = dm, weights = w))[["mujer"]],
+            con_educ     = coef(lm(lingreso ~ mujer + educ, data = dm, weights = w))[["mujer"]],
+            condicionada = coef(m1)[["mujer"]])
+rbind(log_puntos = brecha, porcentaje = pct(brecha))
+
+# Retorno promedio y brecha condicionada (modelo 1)
+rbind(retorno = c(pct = pct(coef(m1)[["educ"]]), comb(m1, V1, c(educ = 1))),
+      brecha  = c(pct = pct(coef(m1)[["mujer"]]), comb(m1, V1, c(mujer = 1))))
+
+# Pregunta 3b. Retorno por sexo (modelo 2)
+r_h <- comb(m2, V2, c(educ = 1)); r_m <- comb(m2, V2, c(educ = 1, "educ:mujer" = 1))
+rbind(hombres = c(pct = pct(r_h[["estimacion"]]), r_h),
+      mujeres = c(pct = pct(r_m[["estimacion"]]), r_m),
+      diferencia = c(pct = NA, comb(m2, V2, c("educ:mujer" = 1))))
+
+# Brecha según años de educación (modelo 2)
+t(sapply(c(5, 9, 11, 16), function(s) {
+  r <- comb(m2, V2, c(mujer = 1, "educ:mujer" = s)); c(anios = s, brecha_pct = pct(r[["estimacion"]]), r)
+}))
+
+# Pregunta 3c. Primas por nivel para hombres y brecha por sexo en cada nivel (modelo 3)
+niveles_k <- levels(dm$nivel)[-1]
+primas <- t(sapply(niveles_k, function(k) {
+  r <- comb(m3, V3, setNames(1, paste0("nivel", k))); c(prima_pct = pct(r[["estimacion"]]), r)
+}))
+round(primas, 4)
+
+brechas_nivel <- t(sapply(levels(dm$nivel), function(k) {
+  p <- c(mujer = 1); inter <- paste0("nivel", k, ":mujer")
+  if (inter %in% names(coef(m3))) p[inter] <- 1
+  r <- comb(m3, V3, p); c(brecha_pct = pct(r[["estimacion"]]), r)
+}))
+round(brechas_nivel, 4)
+
+# ¿Cambia el retorno al controlar por zona-estrato? (modelo 1 sin y con zona-estrato)
+m1_sin <- lm(lingreso ~ educ + exper + exper2 + mujer, data = dm, weights = w)
+c(educ_sin_zona_estrato = coef(m1_sin)[["educ"]], educ_con_zona_estrato = coef(m1)[["educ"]])
+
+# Pregunta 3d. Zona y estrato (modelo 1), prueba conjunta y diferencia por sexo
+round(t(sapply(grep("zona_estrato", names(coef(m1)), value = TRUE), function(k) {
+  r <- comb(m1, V1, setNames(1, k)); c(pct = pct(r[["estimacion"]]), r)
+})), 4)
+waldtest(update(m1, . ~ . - zona_estrato), m1, vcov = V1, test = "F")
+m1_int <- update(m1, . ~ . + zona_estrato:mujer)
+waldtest(m1, m1_int, vcov = vcovHC(m1_int, type = "HC1"), test = "F")
+
+# Educación por zona-estrato (vínculo estrato -> educación)
+dm %>% group_by(zona_estrato) %>%
+  summarise(univ = 100 * weighted.mean(educ >= 16, w), educ_m = weighted.mean(educ, w))
+
+# Perfil de experiencia (modelo 1): efecto marginal en la media y máximo
+c(efecto_media = 100 * (coef(m1)[["exper"]] + 2 * coef(m1)[["exper2"]] / 100 * weighted.mean(dm$exper, dm$w)),
+  maximo = -100 * coef(m1)[["exper"]] / (2 * coef(m1)[["exper2"]]))
+
+# Resumen de resultados principales (alimenta el README del repositorio)
+resumen <- data.frame(
+  indicador = c("Ocupados en la muestra", "Brecha bruta mujeres vs. hombres (%)",
+                "Brecha condicionada (%)", "Retorno promedio a un año de educación (%)",
+                "Retorno a la educación, hombres (%)", "Retorno a la educación, mujeres (%)",
+                "Prima universitaria vs. primaria o menos, hombres (%)",
+                "Rural vs. urbano estrato 1 (%)", "Urbano estratos 4-6 vs. estrato 1 (%)"),
+  valor = c(nobs(m1), pct(brecha[["bruta"]]), pct(coef(m1)[["mujer"]]), pct(coef(m1)[["educ"]]),
+            pct(r_h[["estimacion"]]), pct(r_m[["estimacion"]]),
+            primas["Universitaria", "prima_pct"],
+            pct(coef(m1)[["zona_estratoRural"]]), pct(coef(m1)[["zona_estratoUrbano E4-6"]])))
+resumen$valor <- round(resumen$valor, 1)
+write.csv(resumen, here("output", "resumen_resultados.csv"), row.names = FALSE, fileEncoding = "UTF-8")
+resumen
+```
+
+# Parte VI. Validación
+
+## 17. Residuales
+
+```{r residuales}
+diagnostico <- function(m) {
+  e <- weighted.residuals(m); n <- length(e); s <- (e - mean(e)) / sd(e)
+  asim <- mean(s^3); curt <- mean(s^4); jb <- n / 6 * (asim^2 + (curt - 3)^2 / 4)
+  cook <- cooks.distance(m)
+  c(asimetria = asim, curtosis = curt, JB = jb, JB_p = pchisq(jb, 2, lower.tail = FALSE),
+    atipicos = sum(abs(rstudent(m)) > 3), influyentes = sum(cook > 4 / n), cook_max = max(cook))
+}
+tabla_resid <- t(sapply(modelos_wn, diagnostico))
+round(tabla_resid, 3)
+```
+
+```{r graficos_residuales, fig.width = 10, fig.height = 8}
+m_d <- modelos_wn[[3]]
+d_res <- data.frame(ajustado = fitted(m_d), residuo = weighted.residuals(m_d), estud = rstudent(m_d),
+                    cook = cooks.distance(m_d), nivel = dm$nivel, obs = seq_len(nrow(dm)))
+r1 <- ggplot(d_res, aes(ajustado, residuo)) + geom_point(alpha = 0.25, color = "steelblue") +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_smooth(method = "loess", se = FALSE, color = "firebrick") +
+  labs(title = "Residuales frente a ajustados", x = "Valor ajustado", y = "Residual ponderado") + tema
+r2 <- ggplot(d_res, aes(nivel, residuo)) + geom_jitter(alpha = 0.15, width = 0.2, color = "steelblue") +
+  geom_boxplot(fill = NA, outlier.shape = NA, width = 0.5) + geom_hline(yintercept = 0, linetype = "dashed") +
+  scale_x_discrete(labels = function(x) gsub(" o ", "\no ", x)) +
+  labs(title = "Residuales por nivel educativo", x = NULL, y = "Residual ponderado") + tema
+r3 <- ggplot(d_res, aes(sample = estud)) + stat_qq(alpha = 0.25, color = "steelblue") +
+  stat_qq_line(color = "firebrick") + labs(title = "Gráfico Q-Q normal", x = "Teóricos", y = "Estudentizados") + tema
+r4 <- ggplot(d_res, aes(obs, cook)) + geom_segment(aes(xend = obs, yend = 0), color = "steelblue", alpha = 0.5) +
+  geom_hline(yintercept = 4 / nrow(d_res), linetype = "dashed", color = "firebrick") +
+  labs(title = "Distancia de Cook", x = "Observación", y = "Cook") + tema
+
+g_residuales <- function() {
+  grid::grid.newpage(); grid::pushViewport(grid::viewport(layout = grid::grid.layout(2, 2)))
+  pos <- list(c(1, 1), c(1, 2), c(2, 1), c(2, 2)); graf <- list(r1, r2, r3, r4)
+  for (i in 1:4) print(graf[[i]], vp = grid::viewport(layout.pos.row = pos[[i]][1], layout.pos.col = pos[[i]][2]))
+}
+g_residuales()
+png(file.path(carpeta_fig, "residuales.png"), width = 10, height = 8, units = "in", res = 300)
+g_residuales(); invisible(dev.off())
+```
+
+## 18. Forma funcional, significancia y ajuste
+
+```{r validacion}
+validar <- function(m, mw, V) {
+  f_glo <- waldtest(lm(lingreso ~ 1, data = dm, weights = w), m, vcov = V, test = "F")
+  reset <- resettest(mw, power = 2:3, type = "fitted")
+  c(F_global = f_glo$F[2], F_p = f_glo$`Pr(>F)`[2], R2_ajust = summary(m)$adj.r.squared,
+    RESET = unname(reset$statistic), RESET_p = unname(reset$p.value))
+}
+tabla_valid <- t(mapply(validar, modelos, modelos_wn, vcovs))
+round(tabla_valid, 3)
+
+# Pruebas F entre modelos anidados (restringido primero, completo después)
+anidados <- list(
+  "Educación x sexo (modelo 2 vs 1)" = waldtest(m1, m2, vcov = V2, test = "F"),
+  "Niveles x sexo (modelo 3 vs niveles)" = waldtest(m_niv, m3, vcov = V3, test = "F"),
+  "Zona-estrato en conjunto (modelo 1)" = waldtest(update(m1, . ~ . - zona_estrato), m1, vcov = V1, test = "F"))
+round(t(sapply(anidados, function(x) c(gl = abs(x$Df[2]), F = x$F[2], p = x$`Pr(>F)`[2]))), 4)
+```
+
+## 19. Multicolinealidad: VIF generalizado (GVIF)
+
+```{r gvif}
+gvif <- function(m) {
+  X <- model.matrix(m); asg <- attr(X, "assign")[-1]; X <- X[, -1, drop = FALSE]
+  R <- cov.wt(X, wt = weights(m), cor = TRUE)$cor
+  etq <- attr(terms(m), "term.labels")
+  res <- t(sapply(seq_along(etq), function(j) {
+    idx <- which(asg == j)
+    g <- det(R[idx, idx, drop = FALSE]) * det(R[-idx, -idx, drop = FALSE]) / det(R)
+    c(GVIF = g, gl = length(idx), GVIF_aj = g^(1 / (2 * length(idx))))
+  }))
+  rownames(res) <- etq; res
+}
+gvif_tabs <- lapply(modelos, gvif)
+lapply(gvif_tabs, round, 2)
+gvif_max <- sapply(gvif_tabs, function(g) max(g[!grepl("exper|mujer", rownames(g)), "GVIF_aj"]))
+gvif_max
+```
+
+## 20. Hipótesis específicas
+
+```{r hipotesis}
+prueba <- function(m, V, pesos_c, valor = 0) {
+  r <- comb(m, V, pesos_c); t <- (r[["estimacion"]] - valor) / r[["error"]]
+  c(estimacion = r[["estimacion"]], t = t, p_valor = 2 * pt(-abs(t), df.residual(m)))
+}
+m_horas <- update(m1, . ~ . + lhoras)   # robustez con horas: elasticidad del ingreso a las horas
+
+m_chow  <- lm(lingreso ~ (educ + exper + exper2 + zona_estrato) * mujer, data = dm, weights = w)
+m_comun <- lm(lingreso ~ educ + exper + exper2 + zona_estrato, data = dm, weights = w)
+chow    <- waldtest(m_comun, m_chow, vcov = vcovHC(m_chow, type = "HC1"), test = "F")
+
+tabla_hip <- data.frame(
+  hipotesis = c("Igual retorno a la educación por sexo",
+                "Brecha por sexo entre universitarios = 0",
+                "Prima de la media = prima de la secundaria",
+                "Elasticidad del ingreso a las horas = 1",
+                "Chow: igual ecuación por sexo"),
+  rbind(prueba(m2, V2, c("educ:mujer" = 1)),
+        prueba(m3, V3, c(mujer = 1, "nivelUniversitaria:mujer" = 1)),
+        prueba(m3, V3, c(nivelMedia = 1, nivelSecundaria = -1)),
+        prueba(m_horas, vcovHC(m_horas, type = "HC1"), c(lhoras = 1), valor = 1),
+        c(estimacion = NA, t = chow$F[2], p_valor = chow$`Pr(>F)`[2])))
+tabla_hip %>% mutate(across(where(is.numeric), ~ round(.x, 4)))
+
+# Exogeneidad: no se puede probar con los residuales (ortogonales a X por construcción)
+cor(weighted.residuals(modelos_wn[[1]]), dm$educ * sqrt(dm$w_norm))
+```
+
+# Parte VII. Robustez
+
+## 21. Especificaciones alternativas
+
+```{r robustez}
+lims <- c(wq(dm$lingreso, dm$w, 0.01), wq(dm$lingreso, dm$w, 0.99))
+dm$lingreso_w <- pmin(pmax(dm$lingreso, lims[1]), lims[2])
+cook2 <- cooks.distance(modelos_wn[[2]])
+
+alt <- list(
+  "Principal"         = m2,
+  "Con log(horas)"    = update(m2, . ~ . + lhoras),
+  "Ingreso por hora"  = update(m2, lw ~ .),
+  "MCGF"              = gls[[2]],
+  "Sin ponderar"      = lm(formula(m2), data = dm),
+  "Winsorizado 1-99"  = update(m2, lingreso_w ~ .),
+  "Sin influyentes"   = update(m2, data = dm[cook2 <= 4 / nrow(dm), ]))
+alt_V <- lapply(alt, vcovHC, type = "HC1")
+
+cantidades_rob <- list(
+  "Retorno hombres (%)"           = c(educ = 1),
+  "Retorno mujeres (%)"           = c(educ = 1, "educ:mujer" = 1),
+  "Brecha con 11 años (%)"        = c(mujer = 1, "educ:mujer" = 11),
+  "Estratos 4-6 vs E1 (%)"        = c("zona_estratoUrbano E4-6" = 1),
+  "Rural vs urbano E1 (%)"        = c(zona_estratoRural = 1))
+
+celda <- function(m, V, p) { r <- comb(m, V, p); paste0(fx(pct(r[["estimacion"]]), 1), "$^{", estrellas(r[["p_valor"]]), "}$") }
+tabla_rob <- sapply(names(alt), function(k) sapply(cantidades_rob, function(p) celda(alt[[k]], alt_V[[k]], p)))
+
+# Errores agrupados por vivienda (sensibilidad; no es el diseño muestral completo)
+if (requireNamespace("survey", quietly = TRUE)) {
+  des    <- survey::svydesign(ids = ~vivienda, weights = ~w, data = dm)
+  svy_m2 <- survey::svyglm(formula(m2), design = des)
+  tabla_rob <- cbind(tabla_rob, "Agrupado vivienda" = sapply(cantidades_rob, function(p) celda(svy_m2, vcov(svy_m2), p)))
+}
+tabla_rob
+
+# Prueba de DuMouchel y Duncan (1983): ¿los pesos cambian los coeficientes?
+dumouchel <- function(m) {
+  X <- model.matrix(m); Xw <- X * dm$w_norm
+  colnames(Xw) <- paste0("w_", make.names(colnames(X)))
+  aum <- lm(dm$lingreso ~ X + Xw - 1); base <- lm(dm$lingreso ~ X - 1)
+  r <- waldtest(base, aum, vcov = vcovHC(aum, type = "HC1"), test = "F")
+  c(F = r$F[2], gl = abs(r$Df[2]), p_valor = r$`Pr(>F)`[2])
+}
+round(t(sapply(modelos, dumouchel)), 4)
+```
+
+# Parte VIII. Tablas para LaTeX
+
+```{r tablas_latex}
+guardar <- function(lineas, archivo) {
+  writeLines(lineas, file.path(carpeta_tab, archivo), useBytes = TRUE); cat(lineas, sep = "\n"); cat("\n")
+}
+filas_coef <- function(mods, vcs, vars, etiquetas) {
+  out <- c()
+  for (i in seq_along(vars)) {
+    est <- se <- rep("", length(mods))
+    for (j in seq_along(mods)) {
+      b <- coef(mods[[j]])
+      if (vars[i] %in% names(b)) {
+        s <- sqrt(diag(vcs[[j]]))[[vars[i]]]
+        p <- 2 * pt(-abs(b[[vars[i]]] / s), df.residual(mods[[j]]))
+        est[j] <- paste0(fx(b[[vars[i]]]), "$^{", estrellas(p), "}$"); se[j] <- paste0("(", fx(s), ")")
+      }
+    }
+    out <- c(out, fila(etiquetas[i], est), fila("", se))
+  }
+  out
+}
+
+# ---------- Tabla de resultados ----------
+vars_r <- c("educ", "educ:mujer", paste0("nivel", niveles_k), "mujer", paste0("nivel", niveles_k, ":mujer"),
+            "exper", "exper2", "zona_estratoUrbano E2", "zona_estratoUrbano E3",
+            "zona_estratoUrbano E4-6", "zona_estratoRural", "(Intercept)")
+etq_r  <- c("Años de educación", "Educación $\\times$ mujer", niveles_k, "Mujer",
+            paste0(niveles_k, " $\\times$ mujer"), "Experiencia", "Experiencia$^2$/100",
+            "Estrato 2 urbano", "Estrato 3 urbano", "Estratos 4 a 6 urbanos", "Rural", "Constante")
+
+guardar(c("\\begin{table}[H]", "\\centering",
+  "\\caption{Determinantes del ingreso laboral mensual. MCO ponderado}", "\\label{tab:resultados}", "\\small",
+  "\\begin{tabular}{lccc}", "\\toprule",
+  fila("", c("(1) Años", "(2) Años $\\times$ sexo", "(3) Niveles $\\times$ sexo")), "\\midrule",
+  filas_coef(modelos, vcovs, vars_r, etq_r), "\\midrule",
+  fila("Observaciones", fi(sapply(modelos, nobs))),
+  fila("$R^2$", fx(sapply(modelos, function(m) summary(m)$r.squared))),
+  "\\bottomrule", "\\end{tabular}", "\\par\\vspace{2pt}",
+  "\\begin{minipage}{0.95\\textwidth}",
+  paste("\\footnotesize Variable dependiente: logaritmo del ingreso laboral mensual. Estimaciones ponderadas",
+        "con el factor de expansión. Errores estándar robustos (HC1) entre paréntesis.",
+        "*** $p<0{,}01$, ** $p<0{,}05$, * $p<0{,}1$. Categorías base: hombre, primaria o menos y estrato 1",
+        "urbano. En (2), \\textit{Mujer} es la brecha con cero años de educación; en (3), en primaria o menos.",
+        "Fuente: GEIH 2025-IV, DANE."),
+  "\\end{minipage}", "\\end{table}"), "tabla_resultados.tex")
+
+# ---------- Tabla de corrección de la heterocedasticidad (modelo 2) ----------
+vars_c <- vars_r[vars_r %in% names(coef(m2)) & vars_r != "(Intercept)"]
+etq_c  <- etq_r[match(vars_c, vars_r)]
+guardar(c("\\begin{table}[H]", "\\centering",
+  "\\caption{Corrección de la heterocedasticidad en el modelo (2)}", "\\label{tab:correccion}", "\\small",
+  "\\begin{tabular}{lccc}", "\\toprule",
+  fila("", c("MCO", "MCO", "MCGF")), fila("", c("(errores clásicos)", "(errores robustos)", "(errores robustos)")),
+  "\\midrule",
+  filas_coef(list(m2, m2, gls[[2]]), list(vcov(m2), vcovs[[2]], vcovs_g[[2]]), vars_c, etq_c),
+  "\\midrule",
+  fila("Breusch-Pagan", c(fx(pruebas_het[2, "BP"], 1), fx(pruebas_het[2, "BP"], 1), fx(bp_mcgf[2, "BP"], 1))),
+  fila("\\quad $p$-valor", c(fp(pruebas_het[2, "BP_p"]), fp(pruebas_het[2, "BP_p"]), fp(bp_mcgf[2, "p_valor"]))),
+  "\\bottomrule", "\\end{tabular}", "\\par\\vspace{2pt}",
+  "\\begin{minipage}{0.92\\textwidth}",
+  paste("\\footnotesize Errores estándar entre paréntesis. MCGF: peso igual al factor de expansión dividido por",
+        "la varianza estimada del error (función exponencial de los regresores). Breusch-Pagan con pesos",
+        "normalizados; en MCGF, sobre los residuos del modelo transformado. Fuente: GEIH 2025-IV, DANE."),
+  "\\end{minipage}", "\\end{table}"), "tabla_correccion.tex")
+
+# ---------- Tabla de diagnóstico ----------
+nm <- names(modelos)
+guardar(c("\\begin{table}[H]", "\\centering",
+  "\\caption{Pruebas de especificación y diagnóstico}", "\\label{tab:diagnostico}", "\\small",
+  "\\begin{tabular}{lccc}", "\\toprule", fila("", c("(1)", "(2)", "(3)")), "\\midrule",
+  grupo("Heterocedasticidad", 4),
+  fila("Breusch-Pagan", fx(pruebas_het[nm, "BP"], 1)), fila("\\quad $p$-valor", fp(pruebas_het[nm, "BP_p"])),
+  fila("White", fx(pruebas_het[nm, "White"], 1)), fila("\\quad $p$-valor", fp(pruebas_het[nm, "White_p"])),
+  grupo("Normalidad", 4),
+  fila("Asimetría", fx(tabla_resid[nm, "asimetria"], 2)), fila("Curtosis", fx(tabla_resid[nm, "curtosis"], 2)),
+  fila("Jarque-Bera", fx(tabla_resid[nm, "JB"], 1)), fila("\\quad $p$-valor", fp(tabla_resid[nm, "JB_p"])),
+  grupo("Forma funcional y ajuste", 4),
+  fila("RESET", fx(tabla_valid[nm, "RESET"], 2)), fila("\\quad $p$-valor", fp(tabla_valid[nm, "RESET_p"])),
+  fila("F global", fx(tabla_valid[nm, "F_global"], 1)), fila("$R^2$ ajustado", fx(tabla_valid[nm, "R2_ajust"])),
+  grupo("Observaciones influyentes y multicolinealidad", 4),
+  fila("Atípicos ($|r_i| > 3$)", tabla_resid[nm, "atipicos"]),
+  fila("Distancia de Cook máxima", fx(tabla_resid[nm, "cook_max"])),
+  fila("GVIF$^{1/(2gl)}$ máximo", fx(gvif_max, 2)),
+  "\\bottomrule", "\\end{tabular}", "\\par\\vspace{2pt}",
+  "\\begin{minipage}{0.92\\textwidth}",
+  paste("\\footnotesize Pruebas con pesos normalizados (media 1). Breusch-Pagan (Koenker) y White (forma",
+        "especial): $H_0$ homocedasticidad. Jarque-Bera: $H_0$ normalidad. RESET con cuadrados y cubos de los",
+        "ajustados. F global con errores robustos. El GVIF excluye la experiencia, la indicadora de mujer y sus",
+        "interacciones (colinealidad estructural). Fuente: GEIH 2025-IV, DANE."),
+  "\\end{minipage}", "\\end{table}"), "tabla_diagnostico.tex")
+
+# ---------- Tabla de hipótesis ----------
+guardar(c("\\begin{table}[H]", "\\centering", "\\caption{Contrastes de hipótesis}", "\\label{tab:hipotesis}",
+  "\\small", "\\begin{tabular}{lccc}", "\\toprule",
+  fila("Hipótesis nula", c("Estimación", "Estadístico", "$p$-valor")), "\\midrule",
+  sapply(seq_len(nrow(tabla_hip)), function(i)
+    fila(tabla_hip$hipotesis[i], c(ifelse(is.na(tabla_hip$estimacion[i]), "---", fx(tabla_hip$estimacion[i])),
+                                   fx(tabla_hip$t[i], 2), fp(tabla_hip$p_valor[i])))),
+  "\\bottomrule", "\\end{tabular}", "\\par\\vspace{2pt}",
+  "\\footnotesize Estadístico $t$ con errores robustos, salvo Chow ($F$). La elasticidad a las horas se estima agregando el log de las horas al modelo (1).",
+  "\\end{table}"), "tabla_hipotesis.tex")
+
+# ---------- Tabla de robustez ----------
+guardar(c("\\begin{table}[H]", "\\centering", "\\caption{Robustez de los resultados del modelo (2)}",
+  "\\label{tab:robustez}", "\\footnotesize",
+  paste0("\\begin{tabular}{l", strrep("c", ncol(tabla_rob)), "}"), "\\toprule",
+  fila("", colnames(tabla_rob)), "\\midrule",
+  sapply(seq_len(nrow(tabla_rob)), function(i) fila(rownames(tabla_rob)[i], tabla_rob[i, ])),
+  "\\bottomrule", "\\end{tabular}", "\\par\\vspace{2pt}",
+  "\\footnotesize Efectos en porcentaje. *** $p<0{,}01$, ** $p<0{,}05$, * $p<0{,}1$, con errores robustos (HC1), salvo la columna agrupada por vivienda.",
+  "\\end{table}"), "tabla_robustez.tex")
+
+# ---------- Tabla de flujo ----------
+guardar(c("\\begin{table}[H]", "\\centering", "\\caption{Flujo de depuración de la muestra}", "\\label{tab:flujo}",
+  "\\small", "\\begin{tabular}{lrr}", "\\toprule", fila("Paso", c("Observaciones", "Excluidas")), "\\midrule",
+  sapply(seq_len(nrow(tabla_flujo)), function(i)
+    fila(tabla_flujo$paso[i], c(fi(tabla_flujo$observaciones[i]),
+                                ifelse(is.na(tabla_flujo$excluidas[i]), "---", fi(tabla_flujo$excluidas[i]))))),
+  "\\bottomrule", "\\end{tabular}", "\\par\\vspace{2pt}", "\\footnotesize Fuente: GEIH 2025-IV, DANE.",
+  "\\end{table}"), "tabla_flujo.tex")
+
+# ---------- Tabla por sexo ----------
+filas_sexo <- sapply(seq_len(nrow(tabla_sexo)), function(i) {
+  d <- if (i <= 2) 2 else 1
+  fila(rownames(tabla_sexo)[i], c(fx(tabla_sexo[i, "hombres"], d), fx(tabla_sexo[i, "mujeres"], d),
+                                  fx(tabla_sexo[i, "diferencia"], d), fp(tabla_sexo[i, "p_valor"])))
+})
+guardar(c("\\begin{table}[H]", "\\centering", "\\caption{Características de los ocupados por sexo}",
+  "\\label{tab:sexo}", "\\small", "\\begin{tabular}{lcccc}", "\\toprule",
+  fila("", c("Hombres", "Mujeres", "Diferencia", "$p$-valor")), "\\midrule", filas_sexo,
+  fila("Observaciones", c(fi(sum(df$mujer == 0)), fi(sum(df$mujer == 1)), "", "")),
+  "\\bottomrule", "\\end{tabular}", "\\par\\vspace{2pt}",
+  "\\footnotesize Medias ponderadas. Diferencia mujeres menos hombres, con errores robustos. Fuente: GEIH 2025-IV, DANE.",
+  "\\end{table}"), "tabla_sexo.tex")
+
+# ---------- Tabla por posición ocupacional ----------
+tp <- tab_pos %>% filter(grupo != "Otro") %>% arrange(match(grupo, c("Asalariados", "Cuenta propia", "Patrones")))
+guardar(c("\\begin{table}[H]", "\\centering", "\\caption{Ocupados según posición ocupacional}",
+  "\\label{tab:posicion}", "\\small", "\\begin{tabular}{lccc}", "\\toprule", fila("", tp$grupo), "\\midrule",
+  fila("Participación (\\%)", fx(tp$pct_ocup, 1)), fila("No cotiza a pensión (\\%)", fx(tp$no_cotiza, 1)),
+  fila("Ingreso mensual mediano (\\$)", fi(tp$mediana)), fila("Gana menos del mínimo (\\%)", fx(tp$bajo_min, 1)),
+  fila("Horas mensuales", fx(tp$horas_mes, 1)), fila("Años de educación", fx(tp$educ, 1)),
+  fila("Mujeres (\\%)", fx(tp$mujeres, 1)), fila("Observaciones", fi(tp$n)),
+  "\\bottomrule", "\\end{tabular}", "\\par\\vspace{2pt}",
+  "\\footnotesize Estadísticas ponderadas. Asalariados: empleados particulares, del gobierno, domésticos y jornaleros. Fuente: GEIH 2025-IV, DANE.",
+  "\\end{table}"), "tabla_posicion.tex")
+```
+
+# Anexo técnico. Justificación de la especificación por niveles
+
+```{r anexo_niveles}
+j_lineal <- lm(lingreso ~ educ + exper + exper2 + mujer + zona_estrato, data = dm, weights = w_norm)
+j_cuad   <- update(j_lineal, . ~ . + I(educ^2))
+j_niv    <- lm(lingreso ~ nivel + exper + exper2 + mujer + zona_estrato, data = dm, weights = w_norm)
+j_ambos  <- lm(lingreso ~ educ + nivel + exper + exper2 + mujer + zona_estrato, data = dm, weights = w_norm)
+
+# 1. Residuo medio del modelo lineal por años de educación (grupos con 30 o más)
+data.frame(educ = dm$educ, e = weighted.residuals(j_lineal)) %>%
+  group_by(educ) %>% summarise(n = n(), residuo_medio = round(mean(e), 3)) %>% filter(n >= 30)
+
+# 2. Término cuadrático
+coeftest(j_cuad, vcov. = vcovHC(j_cuad, type = "HC1"))[c("educ", "I(educ^2)"), ]
+
+# 3. ¿Los niveles aportan información a los años? (consistente con efectos diploma)
+waldtest(update(j_ambos, . ~ . - nivel), j_ambos, vcov = vcovHC(j_ambos, type = "HC1"), test = "F")
+
+# 4. RESET por especificación
+sapply(list(Lineal = j_lineal, Cuadratico = j_cuad, Niveles = j_niv), function(m) {
+  r <- resettest(m, power = 2:3, type = "fitted"); c(RESET = unname(r$statistic), p = unname(r$p.value))
+})
+```
