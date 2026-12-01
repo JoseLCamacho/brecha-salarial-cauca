@@ -363,15 +363,16 @@ cajas_z <- cajas_pond(df, Inglab, sexo, zona, log = TRUE) %>%
                         nc = weighted.mean(no_cotiza, w, na.rm = TRUE), .groups = "drop"),
             by = c("sexo", "zona")) %>%
   mutate(etq_media = paste0("$", num(media / 1000, 0), " mil"),
-         etiqueta = paste0("Bajo el mínimo: ", num(100 * bajo_min, 0), "%\nNo cotiza: ", num(100 * nc, 0), "%"))
+         etiqueta = paste0("< mínimo: ", num(100 * bajo_min, 0), "%\nNo cotiza: ", num(100 * nc, 0), "%"))
 cajas_z %>% select(sexo, zona, mediana, media, bajo_min, nc)
 
 g_ingreso_zona <- ggplot() +
   geom_hline(yintercept = smmlv, linetype = "dashed", color = "gray40") +
   violin_caja(df, cajas_z, zona, Inglab, colores_zona) +
-  geom_text(data = cajas_z, aes(x = zona, y = 4e7, label = etiqueta), size = 3, lineheight = 0.9) +
+  geom_text(data = cajas_z, aes(x = zona, y = 4e7, label = etiqueta), size = 2.7, lineheight = 0.9) +
   facet_wrap(~ sexo) +
   scale_y_log10(breaks = c(1e5, 2.5e5, 5e5, 1e6, 2.5e6, 5e6, 1e7), labels = pesos) +
+  scale_x_discrete(expand = expansion(add = c(0.6, 1))) +
   coord_cartesian(ylim = c(3e4, 6e7)) +
   labs(title = "Ingreso laboral mensual por zona y sexo (escala logarítmica)", x = NULL,
        y = "Ingreso laboral mensual",
@@ -396,10 +397,10 @@ centrado
 
 g_estrato <- ggplot(centrado, aes(zona_estrato, dif_pct, fill = grupo)) +
   geom_hline(yintercept = 0, color = "gray30") +
-  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  geom_col(position = position_dodge(width = 0.9), width = 0.85) +
   geom_text(aes(label = paste0(ifelse(dif_pct > 0, "+", ""), num(dif_pct, 0), "%"),
                 vjust = ifelse(dif_pct > 0, -0.4, 1.3)),
-            position = position_dodge(width = 0.8), size = 3) +
+            position = position_dodge(width = 0.9), size = 2.5) +
   scale_fill_manual(values = c(Total = "gray55", colores_sexo)) +
   scale_y_continuous(labels = function(x) paste0(x, "%"), expand = expansion(mult = 0.12)) +
   labs(title = "El ingreso crece con el estrato urbano y es menor en la zona rural",
@@ -418,7 +419,7 @@ figuras <- list(ingreso_sexo = g_ingreso_sexo, horas_cotizacion = g_horas,
                 ingreso_zona = g_ingreso_zona, estrato_centrado = g_estrato)
 # Para exportar se quita el título y se parte el pie de figura en líneas que quepan en 6,5 pulgadas
 ajustar_pie <- function(g) {
-  g$labels$caption <- paste(strwrap(gsub("\n", " ", g$labels$caption), width = 95), collapse = "\n")
+  g$labels$caption <- paste(strwrap(gsub("\n", " ", g$labels$caption), width = 85), collapse = "\n")
   g + labs(title = NULL, subtitle = NULL)
 }
 for (nombre in names(figuras))
@@ -562,6 +563,28 @@ brechas_nivel <- t(sapply(levels(dm$nivel), function(k) {
   r <- comb(m3, V3, p); c(brecha_pct = pct(r[["estimacion"]]), r)
 }))
 round(brechas_nivel, 4)
+
+# Figura: brecha por sexo en cada nivel educativo (IC 95 %, errores robustos)
+d_brecha <- data.frame(nivel = factor(rownames(brechas_nivel), levels = levels(dm$nivel)),
+                       b = brechas_nivel[, "estimacion"], se = brechas_nivel[, "error"]) %>%
+  mutate(pct = pct(b), inf = pct(b - 1.96 * se), sup = pct(b + 1.96 * se),
+         signif = ifelse(inf > 0 | sup < 0, "Significativa al 5 %", "No significativa"))
+g_brecha_nivel <- ggplot(d_brecha, aes(x = pct, y = nivel, colour = signif)) +
+  geom_vline(xintercept = 0, colour = "grey40") +
+  geom_errorbarh(aes(xmin = inf, xmax = sup), height = 0.18, linewidth = 0.8) +
+  geom_point(size = 3.6) +
+  geom_text(aes(label = paste0(num(pct, 0), "%")), vjust = -1.1, size = 3.4, show.legend = FALSE) +
+  scale_colour_manual(values = c("Significativa al 5 %" = "firebrick", "No significativa" = "grey55")) +
+  scale_y_discrete(limits = rev) +
+  scale_x_continuous(labels = function(x) paste0(x, "%")) +
+  labs(title = "Brecha de ingreso de las mujeres frente a los hombres, por nivel educativo",
+       subtitle = "Con igual experiencia, zona y estrato. Punto: estimación; línea: IC 95 %.",
+       x = "Diferencia en el ingreso laboral mensual", y = NULL, colour = NULL,
+       caption = paste("Modelo (3), MCO ponderado con errores robustos HC1.", fuente)) +
+  tema + theme(legend.position = "top")
+g_brecha_nivel
+ggsave(file.path(carpeta_fig, "brecha_por_nivel.png"), ajustar_pie(g_brecha_nivel),
+       width = 6.5, height = 4.2, units = "in", dpi = 300, bg = "white")
 
 # ¿Cambia el retorno al controlar por zona-estrato? (modelo 1 sin y con zona-estrato)
 m1_sin <- lm(lingreso ~ educ + exper + exper2 + mujer, data = dm, weights = w)
