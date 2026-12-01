@@ -28,7 +28,7 @@ DECISIONES METODOLÓGICAS
 4. Zona y estrato se combinan: estratos urbanos 1, 2, 3 y 4-6, y la zona rural como categoría
    propia (en el campo el estrato es poco informativo).
 5. Modelos de la tabla principal: (1) años de educación, (2) años x sexo, (3) niveles x sexo.
-6. Informalidad: aproximada con la NO cotización a pensión (P6920 = 2); solo en descriptivos.
+6. Cotización a pensión (P6920: 1 cotiza, 2 no cotiza); solo en descriptivos.
    No entra al modelo porque es un canal del efecto de la educación (mal control).
 7. Experiencia al cuadrado dividida entre 100 para que su coeficiente sea legible.
 -->

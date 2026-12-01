@@ -38,11 +38,12 @@ Las mujeres ocupadas tienen **1,7 años más de educación** que los hombres y a
 menos al mes. Al comparar personas con la misma educación, experiencia y ubicación, la brecha
 sube a **31 %**.
 
-### 3. Buena parte de la brecha está en las horas, sobre todo en la informalidad
+### 3. Buena parte de la brecha está en las horas, sobre todo entre quienes no cotizan a pensión
 
 Las mujeres trabajan 23 horas menos al mes y, por hora, ganan prácticamente lo mismo que los
-hombres. La diferencia se concentra en el empleo informal: una de cada cuatro mujeres que no
-cotiza a pensión trabaja menos de 86 horas al mes, y una de cada cinco quisiera trabajar más.
+hombres. La diferencia se concentra entre quienes no cotizan a pensión: una de cada cuatro
+mujeres en esa situación trabaja menos de 86 horas al mes, y una de cada cinco quisiera trabajar
+más. Entre las que sí cotizan, la jornada es casi igual a la de los hombres.
 
 ![Horas trabajadas según cotización a pensión y sexo](docs/img/horas_cotizacion.png)
 
@@ -94,8 +95,9 @@ errores agrupados por vivienda.
 | Validación | Jarque-Bera, RESET, distancia de Cook, GVIF, prueba de Chow |
 
 Las decisiones metodológicas están documentadas al inicio de
-[`analysis/mincer_cauca.Rmd`](analysis/mincer_cauca.Rmd). Por ejemplo, la informalidad no entra
-como control porque es un canal del efecto de la educación.
+[`analysis/mincer_cauca.Rmd`](analysis/mincer_cauca.Rmd). Por ejemplo, la cotización a pensión no
+entra como control porque es un canal del efecto de la educación: estudiar más facilita conseguir
+un empleo en el que se cotiza.
 
 ## Cómo replicarlo
 
